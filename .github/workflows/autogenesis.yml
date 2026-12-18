@@ -1,0 +1,49 @@
+name: AUTOGENESIS
+on:
+  schedule:
+    - cron: '37 20 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: autogenesis
+  cancel-in-progress: false
+jobs:
+  cycle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Plan and validate
+        run: |
+          python3 -m unittest discover -s tests -p 'test_*.py'
+          mkdir -p reports
+          printf '# Maintenance report\n\nDate: %s\n\nUnit tests: passed.\n' "$(date -u +%F)" > reports/maintenance.md
+      - name: Create protected pull request
+        env:
+          GH_TOKEN: ${{ secrets.AUTOGENESIS_TOKEN }}
+        run: |
+          set -eu
+          if git diff --quiet -- reports/maintenance.md && git ls-files --error-unmatch reports/maintenance.md >/dev/null 2>&1; then
+            exit 0
+          fi
+          if [ -z "$GH_TOKEN" ]; then
+            echo 'Executor credential not configured; no writes performed.' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          if [ "$(gh pr list --state open --json headRefName --jq '[.[] | select(.headRefName | startswith("autogenesis/daily-"))] | length')" != 0 ]; then
+            echo 'Previous cycle pending; no new writes.'
+            exit 0
+          fi
+          branch="autogenesis/daily-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          git switch -c "$branch"
+          git config user.name "autogenesis"
+          git config user.email "autogenesis@users.noreply.github.com"
+          git add -- reports/maintenance.md
+          git commit -m "Update daily maintenance report"
+          gh auth setup-git
+          git push origin "$branch"
+          pr=$(gh pr create --base main --head "$branch" --title "Daily maintenance report" --body "Bounded automated maintenance; required CI applies.")
+          gh pr merge "$pr" --auto --squash
