@@ -1,0 +1,25 @@
+name: TEMPUS
+on:
+  schedule:
+    - cron: '17 20 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: tempus
+  cancel-in-progress: false
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Run diagnostics
+        run: |
+          python3 -m unittest discover -s tests -p 'test_*.py'
+          git log -1 --format='%h %s'
+      - name: Record report
+        run: |
+          printf '## Daily diagnostics\n\nUTC: %s\n\nTests passed.\n' "$(date -u +%FT%TZ)" >> "$GITHUB_STEP_SUMMARY"
